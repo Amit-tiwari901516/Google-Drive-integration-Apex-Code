@@ -1,0 +1,24 @@
+1. Steps to generate Google Drive credentials:
+	a. Go to this link: https://console.cloud.google.com/
+	b. Turn on 2-Step Verification. If already enabled, skip this step.
+	c. Create a new project.
+	d. Enable the Google Drive API by following this navigation:
+	Navigation Menu → APIs & Services → Library
+	e. Search for Google Drive API, click on it, and then click Enable.
+	f. Note down your Client ID and Client Secret when the option appears.
+	g. Go to APIs & Services → OAuth consent screen.
+	h. Create the consent screen, fill in the required details, choose External, and click Save.
+	i. Go to the Audience section, create a test user, and publish the project.
+	j. Add this URI to your allowed redirect URIs:	https://developers.google.com/oauthplayground
+	k. Go to this website: https://developers.google.com/oauthplayground/
+	l. Click on the gear icon in the top-right corner.
+	m. Click on Use your own OAuth credentials.
+	n. Leave all other settings as they are. Paste your Client ID and Client Secret, then click Close.
+	o. In the left sidebar, enter this scope:	https://www.googleapis.com/auth/drive.file
+	p. Click on Authorize APIs.
+	q. You will be redirected to the Google login page. Grant access by clicking Allow.
+	r. Copy the Authorization Code, then click on Generate Tokens using the authorization code.
+	s. Copy the Access Token and Refresh Token.
+2. Created two Remote Site Settings:
+	a. GoogleAPIs: https://www.googleapis.com
+	b. Google_Drive: https://oauth2.googleapis.com

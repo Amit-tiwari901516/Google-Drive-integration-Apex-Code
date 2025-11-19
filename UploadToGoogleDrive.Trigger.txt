@@ -1,0 +1,55 @@
+trigger UploadToGoogleDrive on ContentDocumentLink (after insert) {
+    Set<Id> documentIds = new Set<Id>();
+    Set<Id> caseIds = new Set<Id>();
+
+    // First, collect document IDs and verify they're linked to Cases
+    for (ContentDocumentLink link : Trigger.new) {
+        if (link.LinkedEntityId != null && link.LinkedEntityId.getSObjectType() == Case.sObjectType) {
+            documentIds.add(link.ContentDocumentId);
+            caseIds.add(link.LinkedEntityId);
+            System.debug('🔗 Found ContentDocumentLink: ' + link.ContentDocumentId + ' linked to Case: ' + link.LinkedEntityId);
+        }
+    }
+
+    System.debug('📋 Total documents to process: ' + documentIds.size());
+    System.debug('📋 Total cases involved: ' + caseIds.size());
+
+    if (!documentIds.isEmpty()) {
+        // Get the latest ContentVersion for each document
+        List<ContentVersion> versions = [
+            SELECT Id, Title, FileExtension, ContentDocumentId, VersionData
+            FROM ContentVersion
+            WHERE IsLatest = true 
+            AND ContentDocumentId IN :documentIds
+            AND Title != null
+            WITH SECURITY_ENFORCED
+        ];
+
+        System.debug('📁 Found ContentVersions: ' + versions.size());
+
+        for (ContentVersion file : versions) {
+            String fileName = file.Title.toUpperCase();
+            System.debug('🔍 Checking file: ' + file.Title + ' (Uppercase: ' + fileName + ')');
+            
+            if (fileName.contains('AOI') ||
+                fileName.contains('AOA') ||
+                fileName.contains('AOO') ||
+                fileName.contains('COF') ||
+                fileName.contains('COGS')) {
+                
+                System.debug('🚀 Found matching file: ' + file.Title + ' - Queuing for upload. ContentVersion Id: ' + file.Id);
+                // Async callout to Google Drive
+                try {
+                    GoogleDriveUploader.uploadFileToDriveAsync(file.Id);
+                    System.debug('✅ Successfully queued future method for file: ' + file.Title);
+                } catch (Exception e) {
+                    System.debug('❌ Failed to queue future method: ' + e.getMessage());
+                }
+            } else {
+                System.debug('⏭️ File does not match criteria: ' + file.Title);
+            }
+        }
+    } else {
+        System.debug('⏭️ No documents linked to Cases found');
+    }
+}

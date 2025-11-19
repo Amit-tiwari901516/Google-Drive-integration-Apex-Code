@@ -1,0 +1,168 @@
+public with sharing class GoogleDriveUploader {
+
+    // ---- CONFIGURATION ----
+    private static final String CLIENT_ID = '*****************************************';
+    private static final String CLIENT_SECRET = '****************************';
+    private static final String REFRESH_TOKEN = '************************************************************';
+    private static final String TOKEN_URL = 'https://oauth2.googleapis.com/token';
+    private static final String UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable';
+
+    // ---- MAIN FUTURE METHOD ----
+    @future(callout=true)
+    public static void uploadFileToDriveAsync(Id contentVersionId) {
+        System.debug('🎬 Future method started for ContentVersion: ' + contentVersionId);
+        try {
+            ContentVersion file = [
+                SELECT Id, Title, FileExtension, VersionData, ContentDocumentId 
+                FROM ContentVersion 
+                WHERE Id = :contentVersionId 
+                WITH SECURITY_ENFORCED
+                LIMIT 1
+            ];
+            
+            System.debug('📄 Processing file: ' + file.Title + ' Size: ' + (file.VersionData != null ? file.VersionData.size() + ' bytes' : 'NULL'));
+            
+            if (file.VersionData != null) {
+                uploadFileToDriveResumable(file);
+            } else {
+                System.debug('❌ No file data found for ContentVersion: ' + contentVersionId);
+            }
+        } catch (Exception e) {
+            System.debug('❌ uploadFileToDriveAsync Exception: ' + e.getMessage() + ' Stack: ' + e.getStackTraceString());
+        }
+    }
+
+    // ---- RESUMABLE UPLOAD METHOD ----
+    public static void uploadFileToDriveResumable(ContentVersion file) {
+        try {
+            System.debug('🔑 Getting access token...');
+            String accessToken = getAccessToken();
+            if (String.isBlank(accessToken)) {
+                System.debug('❌ No access token returned; abort upload.');
+                return;
+            }
+            System.debug('✅ Access token obtained successfully');
+
+            // Step 1: Start resumable session
+            HttpRequest sessionReq = new HttpRequest();
+            sessionReq.setEndpoint(UPLOAD_URL);
+            sessionReq.setMethod('POST');
+            sessionReq.setHeader('Authorization', 'Bearer ' + accessToken);
+            sessionReq.setHeader('Content-Type', 'application/json; charset=UTF-8');
+            sessionReq.setTimeout(60000);
+            
+            String fileName = file.Title;
+            if (String.isNotBlank(file.FileExtension) && !file.Title.endsWith('.' + file.FileExtension)) {
+                fileName += '.' + file.FileExtension;
+            }
+            
+            String metadata = '{"name": "' + fileName + '"}';
+            sessionReq.setBody(metadata);
+            
+            System.debug('📤 Starting resumable session for file: ' + fileName);
+            System.debug('📋 Metadata: ' + metadata);
+            
+            Http http = new Http();
+            HttpResponse sessionRes = http.send(sessionReq);
+            
+            System.debug('📡 Session response status: ' + sessionRes.getStatusCode());
+            System.debug('📡 Session response body: ' + sessionRes.getBody());
+            
+            if (sessionRes.getStatusCode() == 200) {
+                String uploadUrl = sessionRes.getHeader('Location');
+                System.debug('✅ Resumable session started. Upload URL: ' + uploadUrl);
+                
+                // Step 2: Upload the file data
+                HttpRequest uploadReq = new HttpRequest();
+                uploadReq.setEndpoint(uploadUrl);
+                uploadReq.setMethod('PUT');
+                uploadReq.setHeader('Content-Type', getContentType(file.FileExtension));
+                uploadReq.setHeader('Content-Length', String.valueOf(file.VersionData.size()));
+                uploadReq.setBodyAsBlob(file.VersionData);
+                uploadReq.setTimeout(60000);
+                
+                System.debug('📤 Uploading file data: ' + file.VersionData.size() + ' bytes');
+                
+                HttpResponse uploadRes = http.send(uploadReq);
+                
+                System.debug('📡 Upload Status Code: ' + uploadRes.getStatusCode());
+                System.debug('📤 Upload Response: ' + uploadRes.getBody());
+                
+                if (uploadRes.getStatusCode() == 200 || uploadRes.getStatusCode() == 201) {
+                    System.debug('✅ File uploaded successfully to Google Drive using resumable upload!');
+                } else {
+                    System.debug('❌ Upload failed with status ' + uploadRes.getStatusCode() + ': ' + uploadRes.getBody());
+                }
+            } else {
+                System.debug('❌ Failed to start resumable session: ' + sessionRes.getBody());
+            }
+            
+        } catch (Exception e) {
+            System.debug('❌ uploadFileToDriveResumable Exception: ' + e.getMessage() + ' Stack: ' + e.getStackTraceString());
+        }
+    }
+
+    // ---- TOKEN GENERATION METHOD ----
+    private static String getAccessToken() {
+        try {
+            HttpRequest req = new HttpRequest();
+            req.setEndpoint(TOKEN_URL);
+            req.setMethod('POST');
+            req.setHeader('Content-Type', 'application/x-www-form-urlencoded');
+            req.setTimeout(30000);
+
+            String body = 'client_id=' + EncodingUtil.urlEncode(CLIENT_ID, 'UTF-8') +
+                          '&client_secret=' + EncodingUtil.urlEncode(CLIENT_SECRET, 'UTF-8') +
+                          '&refresh_token=' + EncodingUtil.urlEncode(REFRESH_TOKEN, 'UTF-8') +
+                          '&grant_type=refresh_token';
+
+            req.setBody(body);
+
+            Http http = new Http();
+            HTTPResponse res = http.send(req);
+
+            System.debug('🔑 Token endpoint status: ' + res.getStatusCode());
+
+            if (res.getStatusCode() == 200) {
+                Map<String, Object> result = (Map<String, Object>) JSON.deserializeUntyped(res.getBody());
+                String token = (String) result.get('access_token');
+                System.debug('✅ Access token obtained successfully');
+                return token;
+            } else {
+                System.debug('❌ Token generation failed: ' + res.getBody());
+            }
+        } catch (Exception e) {
+            System.debug('❌ getAccessToken exception: ' + e.getMessage());
+        }
+        return null;
+    }
+
+    // ---- Content Type Helper ----
+    private static String getContentType(String fileExtension) {
+        if (fileExtension == null) return 'application/octet-stream';
+        
+        switch on fileExtension.toLowerCase() {
+            when 'pdf' {
+                return 'application/pdf';
+            }
+            when 'jpg', 'jpeg' {
+                return 'image/jpeg';
+            }
+            when 'png' {
+                return 'image/png';
+            }
+            when 'doc', 'docx' {
+                return 'application/msword';
+            }
+            when 'xls', 'xlsx' {
+                return 'application/vnd.ms-excel';
+            }
+            when 'txt' {
+                return 'text/plain';
+            }
+            when else {
+                return 'application/octet-stream';
+            }
+        }
+    }
+}
